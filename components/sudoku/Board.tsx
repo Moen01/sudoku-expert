@@ -26,7 +26,10 @@ function BoardView(props: BoardProps) {
       <div
         role="grid"
         aria-label={`Sudoku board, ${geo.size} by ${geo.size}`}
-        style={{ gridTemplateColumns: `repeat(${geo.size}, minmax(0, 1fr))` }}
+        style={{
+          gridTemplateColumns: `repeat(${geo.size}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${geo.size}, minmax(0, 1fr))`,
+        }}
         className={`board grid h-full w-full overflow-hidden rounded-md border-2 border-slate-600 dark:border-slate-400 ${
           status === "won" ? "ring-4 ring-emerald-400" : ""
         } ${paused ? "blur-md" : ""}`}
