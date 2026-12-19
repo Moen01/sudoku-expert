@@ -58,6 +58,6 @@ export function findHint(values: Grid, solution: Grid): Hint | null {
     cell: best,
     value: solution[best],
     techniques: used,
-    message: `No step found with the built-in techniques (up to Swordfish). Revealed ${cellName(best, size)} = ${symbolOf(solution[best])} from the solution.`,
+    message: `No step found with the built-in techniques (up to XY-Chain). Revealed ${cellName(best, size)} = ${symbolOf(solution[best])} from the solution.`,
   };
 }

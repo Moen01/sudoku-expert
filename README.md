@@ -84,17 +84,18 @@ Every puzzle is solved by a **human-style logic solver** (`lib/sudoku/logic.ts`)
 | 2 | Pointing pair/triple, box/line reduction, naked pair, hidden pair |
 | 3 | Naked/hidden triple, naked/hidden quad |
 | 4 | X-Wing, Swordfish |
-| 5 | None of the above is enough (needs chains, forcing or trial and error) |
+| 5 | XY-Wing, XYZ-Wing, W-Wing, X-Chain, XY-Chain |
+| 6 | None of the above is enough (needs forcing chains or trial and error) |
 
 | Level | Rule (see `lib/sudoku/difficulty.ts`) | Givens |
 | --- | --- | --- |
 | **16×16 Easy** | Tier 1 only, digging stops at 136 givens | 136 / 256 |
 | **16×16 Medium** | Needs tier 2, nothing harder, digging stops at 112 givens | 112 / 256 |
 | **16×16 Hard** | Needs tier 3 or 4 | 96–110 / 256 |
-| **16×16 Extreme** | Tier 5: the solver gets stuck, but the solution is still proved unique | 96–106 / 256 |
-| **9×9 Extreme** | Tier 4 or 5: needs X-Wing/Swordfish, or something harder (XY-Wing, chains) | 24–31 / 81 |
+| **16×16 Extreme** | Tier 5 or 6: needs wings/chains, or the solver gets stuck (the solution is still proved unique) | 96–106 / 256 |
+| **9×9 Extreme** | Expert: tier 6, or tier 5 with at least 3 advanced steps (fish, wings, chains) | 24–32 / 81 |
 
-**Why 9×9 Extreme starts at tier 4 and 16×16 Extreme at tier 5:** we measured 1500 minimal 9×9 puzzles. 68% need only singles (tier 1), 9% need tier 2, about 0.3% need tier 3–4, and 22% go beyond the solver (tier 5). On 9×9, puzzles that need X-Wing or Swordfish are already rare and hard, so they count as Extreme. The generator rejects about 3 of every 4 dug 9×9 puzzles. On 16×16, almost every hard puzzle gets to tier 5 anyway, so tier 3–4 is "Hard" there.
+**Why 9×9 Extreme needs 3 advanced steps:** we measured 600 minimal 9×9 puzzles. 70% need only singles, 7% need tier 2, under 1% need only fish, 18% need tier 5 and 5% go beyond the solver (tier 6). Most tier-5 puzzles need just one or two wings, and then fall to singles: that is "hard", not "expert". So a tier-5 puzzle counts only with 3 or more advanced steps. About 1 in 9 dug 9×9 puzzles passes. On 16×16, almost every hard puzzle gets to tier 5 anyway, so tier 3–4 is "Hard" there.
 
 Each puzzle also gets a **score** (sum of technique weights) that is stored in the bank for reference.
 
@@ -349,7 +350,7 @@ npm test
 
 - **Not yet tested on a real iPhone.** It was checked in an emulated iPhone viewport only. Please test on your phone after deploy.
 - **16×16 notes are small.** On a 375 px wide phone each cell is about 22 px, so 16 notes per cell are tiny. To help, the selected cell's notes are also shown in normal text under the board. 9×9 notes are a normal size.
-- **Extreme is very hard.** 16×16 Extreme and most 9×9 Extreme puzzles need more than the built-in techniques (up to Swordfish). When the hint engine also gets stuck, it reveals one cell from the solution and says so clearly.
+- **Extreme is very hard.** Most 16×16 Extreme and half of the 9×9 Extreme puzzles need more than the built-in techniques (up to XY-Chain). When the hint engine also gets stuck, it reveals one cell from the solution and says so clearly.
 - **The app name stays "Sudoku 16"** for both sizes. Change `metadata` in `app/layout.tsx`, `public/manifest.webmanifest` and the `<h1>` in `components/sudoku/Game.tsx` if you want another name.
 - **Hints place the symbol** (and say why). They do not only highlight.
 - **Storage is per device and per browser.** There is no cloud sync. Clearing Safari website data deletes saved games and stats.

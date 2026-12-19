@@ -27,7 +27,7 @@ export function generateSolution(rng: () => number, geo: Geometry): Grid {
 }
 
 export interface DigOptions {
-  /** Highest logic tier allowed (1-4), or BEYOND_TIER (5) for "anything with a unique solution". */
+  /** Highest logic tier allowed (1-5), or BEYOND_TIER (6) for "anything with a unique solution". */
   maxTier: number;
   /** Stop removing clues at this count. */
   minClues: number;
@@ -52,7 +52,7 @@ export function digPuzzle(solution: Grid, rng: () => number, opts: DigOptions): 
     const keep = [puzzle[i], puzzle[j]];
     puzzle[i] = 0;
     puzzle[j] = 0;
-    // A logic-solvable puzzle is always unique, so the cheap check is enough below tier 5.
+    // A logic-solvable puzzle is always unique, so the cheap check is enough below BEYOND_TIER.
     const ok =
       opts.maxTier < BEYOND_TIER ? grade(puzzle, opts.maxTier).solved : countSolutions(puzzle, 50_000) === 1;
     if (ok) {

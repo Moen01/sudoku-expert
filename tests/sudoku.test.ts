@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { G16, G9, geoOf, parseGrid, serializeGrid, symbolOf, valueFromKey } from "@/lib/sudoku/grid";
+import { G16, G9, bit, geoOf, parseGrid, serializeGrid, symbolOf, valueFromKey } from "@/lib/sudoku/grid";
+import { BEYOND_TIER, LogicState, nextStep } from "@/lib/sudoku/logic";
+import { matchesDifficulty } from "@/lib/sudoku/difficulty";
 const CELLS = G16.cells;
 import { countSolutions, makeRng, solve } from "@/lib/sudoku/solver";
 import { findConflicts, isSolvedGrid, puzzleMatchesSolution } from "@/lib/sudoku/validate";
@@ -113,5 +115,43 @@ describe("9x9", () => {
   });
   it("rejects a 9x9 puzzle checked against a 16x16 solution", () => {
     expect(puzzleMatchesSolution(prepared("classic-extreme").puzzle, prepared("easy").solution)).toBe(false);
+  });
+});
+
+describe("logic solver", () => {
+  // A wrong wing or chain would remove a true candidate and could mark a bad puzzle as solved.
+  it("never removes a true candidate or places a wrong value", () => {
+    for (const d of ["classic-extreme", "extreme"] as const) {
+      for (const [index, entry] of BANK.puzzles[d].slice(0, 40).entries()) {
+        const { puzzle, solution } = prepared(d, index);
+        const s = LogicState.fromGrid(puzzle)!;
+        for (let step = nextStep(s); step && !s.isSolved(); step = nextStep(s)) {
+          for (const e of step.eliminations) expect(e.mask & bit(solution[e.cell]), `${entry.id} ${step.technique}`).toBe(0);
+          for (const p of step.placements) expect(p.value, `${entry.id} ${step.technique}`).toBe(solution[p.cell]);
+          s.apply(step);
+        }
+      }
+    }
+  });
+
+  it("finds an XY-Wing", () => {
+    // Pivot R1C1 {1,2}, wings R1C5 {1,3} and R5C1 {2,3}: R5C5 sees both wings and loses 3.
+    const s = LogicState.fromGrid(new Array(81).fill(0))!;
+    s.cands.fill(G9.all);
+    s.cands[0] = bit(1) | bit(2);
+    s.cands[4] = bit(1) | bit(3);
+    s.cands[36] = bit(2) | bit(3);
+    const step = nextStep(s);
+    expect(step?.technique).toBe("xy-wing");
+    expect(step?.eliminations).toEqual([{ cell: 40, mask: bit(3) }]);
+  });
+});
+
+describe("9x9 Extreme rule", () => {
+  it("rejects a puzzle that needs only one advanced step", () => {
+    const g = { solved: true, maxTier: 5, score: 60, counts: { "hidden-single": 50, "xy-wing": 1 } };
+    expect(matchesDifficulty(g, "classic-extreme")).toBe(false);
+    expect(matchesDifficulty({ ...g, counts: { "xy-wing": 1, "x-chain": 2 } }, "classic-extreme")).toBe(true);
+    expect(matchesDifficulty({ ...g, solved: false, maxTier: BEYOND_TIER, counts: {} }, "classic-extreme")).toBe(true);
   });
 });

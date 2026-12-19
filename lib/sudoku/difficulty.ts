@@ -1,5 +1,5 @@
 import type { BoardSize } from "./grid";
-import type { Grade } from "./logic";
+import { BEYOND_TIER, advancedSteps, type Grade } from "./logic";
 
 /** Four 16x16 levels, plus classic 9x9 which only comes in Extreme. */
 export type Difficulty = "easy" | "medium" | "hard" | "extreme" | "classic-extreme";
@@ -14,13 +14,15 @@ export interface DifficultyRule {
   fullLabel: string;
   /** What the player needs, shown in the UI. */
   summary: string;
-  /** Hardest technique tier the digger may require (5 = beyond the logic solver). */
+  /** Hardest technique tier the digger may require (BEYOND_TIER = anything with a unique solution). */
   digMaxTier: number;
   /** Digger stops at this clue count, so easier levels keep more givens. */
   digMinClues: number;
   /** Accepted when grade.maxTier is in [minTier, maxTier]. */
   minTier: number;
   maxTier: number;
+  /** Puzzles the logic solver finishes must also use at least this many fish/wing/chain steps. */
+  minAdvancedSteps?: number;
 }
 
 /**
@@ -63,28 +65,31 @@ export const DIFFICULTY_RULES: Record<Difficulty, DifficultyRule> = {
     size: 16,
     label: "Extreme",
     fullLabel: "16×16 Extreme",
-    summary: "Beyond Swordfish: chains or trial and error",
-    digMaxTier: 5,
+    summary: "Beyond Swordfish: wings, chains or trial and error",
+    digMaxTier: BEYOND_TIER,
     digMinClues: 0,
     minTier: 5,
-    maxTier: 5,
+    maxTier: BEYOND_TIER,
   },
-  // On 9x9, tier 4 (fish) is rare, so Extreme = fish or beyond. ~1 in 5 dug puzzles qualifies.
+  // One XY-Wing in an otherwise easy 9x9 puzzle is not expert, so demand several advanced steps.
+  // About 1 in 9 dug 9x9 puzzles qualifies (measured on 600).
   "classic-extreme": {
     size: 9,
     label: "Extreme",
     fullLabel: "9×9 Extreme",
-    summary: "Needs X-Wing, Swordfish or harder (XY-Wing, chains)",
-    digMaxTier: 5,
+    summary: "Expert: several wings and chains, or harder",
+    digMaxTier: BEYOND_TIER,
     digMinClues: 0,
-    minTier: 4,
-    maxTier: 5,
+    minTier: 5,
+    maxTier: BEYOND_TIER,
+    minAdvancedSteps: 3,
   },
 };
 
 export function matchesDifficulty(g: Grade, d: Difficulty): boolean {
   const rule = DIFFICULTY_RULES[d];
-  return g.maxTier >= rule.minTier && g.maxTier <= rule.maxTier;
+  if (g.maxTier < rule.minTier || g.maxTier > rule.maxTier) return false;
+  return g.maxTier === BEYOND_TIER || advancedSteps(g) >= (rule.minAdvancedSteps ?? 0);
 }
 
 export const isDifficulty = (x: unknown): x is Difficulty =>

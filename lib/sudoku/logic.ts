@@ -1,4 +1,4 @@
-import { bit, cellName, geoOf, lowestValue, popcount, symbolOf, type Geometry, type Grid } from "./grid";
+import { bit, cellName, geoOf, lowestValue, popcount, symbolOf, valuesOf, type Geometry, type Grid } from "./grid";
 
 /**
  * Human-style logical solver. Used for two things:
@@ -22,12 +22,17 @@ export type Technique =
   | "naked-quad"
   | "hidden-quad"
   | "x-wing"
-  | "swordfish";
+  | "swordfish"
+  | "xy-wing"
+  | "xyz-wing"
+  | "w-wing"
+  | "x-chain"
+  | "xy-chain";
 
 export interface TechniqueInfo {
   name: string;
-  /** 1 = singles, 2 = intersections and pairs, 3 = triples and quads, 4 = fish. */
-  tier: 1 | 2 | 3 | 4;
+  /** 1 = singles, 2 = intersections and pairs, 3 = triples and quads, 4 = fish, 5 = wings and chains. */
+  tier: 1 | 2 | 3 | 4 | 5;
   /** Added to the puzzle score each time the technique is used. */
   weight: number;
 }
@@ -45,10 +50,17 @@ export const TECHNIQUES: Record<Technique, TechniqueInfo> = {
   "hidden-quad": { name: "Hidden quad", tier: 3, weight: 15 },
   "x-wing": { name: "X-Wing", tier: 4, weight: 20 },
   swordfish: { name: "Swordfish", tier: 4, weight: 25 },
+  "xy-wing": { name: "XY-Wing", tier: 5, weight: 30 },
+  "xyz-wing": { name: "XYZ-Wing", tier: 5, weight: 35 },
+  "w-wing": { name: "W-Wing", tier: 5, weight: 35 },
+  "x-chain": { name: "X-Chain", tier: 5, weight: 40 },
+  "xy-chain": { name: "XY-Chain", tier: 5, weight: 45 },
 };
 
-/** Tier 5 means "the techniques above were not enough" (needs chains or trial and error). */
-export const BEYOND_TIER = 5;
+/** Hardest tier the logic solver knows. */
+export const MAX_LOGIC_TIER = 5;
+/** Tier 6 means "the techniques above were not enough" (needs forcing chains or trial and error). */
+export const BEYOND_TIER = 6;
 
 export interface Placement {
   cell: number;
@@ -354,6 +366,243 @@ function fish(s: LogicState, k: number): Step | null {
   return null;
 }
 
+// ---------- wings and chains (tier 5) ----------
+
+const seesCache = new WeakMap<Geometry, Uint8Array>();
+
+/** cells x cells table: 1 when two different cells share a row, column or box. */
+function seesTable(g: Geometry): Uint8Array {
+  let t = seesCache.get(g);
+  if (!t) {
+    t = new Uint8Array(g.cells * g.cells);
+    for (let i = 0; i < g.cells; i++) for (const p of g.peers[i]) t[i * g.cells + p] = 1;
+    seesCache.set(g, t);
+  }
+  return t;
+}
+
+/** Empty cells outside `pins` that see every pin and still allow digit mask b. */
+function seenByAll(s: LogicState, pins: readonly number[], b: number): Elimination[] {
+  const t = seesTable(s.geo);
+  const n = s.geo.cells;
+  return s.geo.peers[pins[0]]
+    .filter((p) => !s.values[p] && s.cands[p] & b && !pins.includes(p) && pins.every((x) => t[x * n + p]))
+    .map((cell) => ({ cell, mask: b }));
+}
+
+const shortName = (i: number, size: number): string => `R${Math.floor(i / size) + 1}C${(i % size) + 1}`;
+const pathName = (path: readonly number[], size: number): string => path.map((i) => shortName(i, size)).join(" → ");
+
+const bivalueCells = (s: LogicState): number[] =>
+  Array.from({ length: s.geo.cells }, (_, i) => i).filter((i) => !s.values[i] && popcount(s.cands[i]) === 2);
+
+/** Pivot {x,y} sees wings {x,z} and {y,z}: one wing is z, so z leaves cells that see both wings. */
+function xyWing(s: LogicState): Step | null {
+  const size = s.geo.size;
+  for (const pivot of bivalueCells(s)) {
+    const pm = s.cands[pivot];
+    const wings = s.geo.peers[pivot].filter(
+      (p) => !s.values[p] && popcount(s.cands[p]) === 2 && popcount(s.cands[p] & pm) === 1,
+    );
+    for (const [w1, w2] of combinations(wings, 2)) {
+      if ((s.cands[w1] & pm) === (s.cands[w2] & pm)) continue;
+      const z = s.cands[w1] & s.cands[w2];
+      if (popcount(z) !== 1 || z & pm) continue;
+      const elim = seenByAll(s, [w1, w2], z);
+      if (elim.length) {
+        return {
+          technique: "xy-wing",
+          placements: [],
+          eliminations: elim,
+          description: `XY-Wing: ${shortName(pivot, size)} is {${symbols(pm)}}, its wings ${shortName(w1, size)} and ${shortName(w2, size)} both hold ${symbols(z)}. One wing must be ${symbols(z)}, so remove ${symbols(z)} from cells that see both wings.`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/** Pivot {x,y,z} sees wings {x,z} and {y,z}: z is in one of the three, so z leaves cells that see all three. */
+function xyzWing(s: LogicState): Step | null {
+  const size = s.geo.size;
+  for (let pivot = 0; pivot < s.geo.cells; pivot++) {
+    if (s.values[pivot] || popcount(s.cands[pivot]) !== 3) continue;
+    const pm = s.cands[pivot];
+    const wings = s.geo.peers[pivot].filter((p) => !s.values[p] && popcount(s.cands[p]) === 2 && (s.cands[p] & ~pm) === 0);
+    for (const [w1, w2] of combinations(wings, 2)) {
+      if ((s.cands[w1] | s.cands[w2]) !== pm) continue;
+      const z = s.cands[w1] & s.cands[w2];
+      if (popcount(z) !== 1) continue;
+      const elim = seenByAll(s, [pivot, w1, w2], z);
+      if (elim.length) {
+        return {
+          technique: "xyz-wing",
+          placements: [],
+          eliminations: elim,
+          description: `XYZ-Wing: ${shortName(pivot, size)} is {${symbols(pm)}}, with wings ${shortName(w1, size)} and ${shortName(w2, size)}. One of the three is ${symbols(z)}, so remove ${symbols(z)} from cells that see all three.`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/** Two equal pairs {a,b} joined by a strong link on b: one of them is a, so a leaves cells that see both. */
+function wWing(s: LogicState): Step | null {
+  const g = s.geo;
+  const t = seesTable(g);
+  const sees = (x: number, y: number) => t[x * g.cells + y] === 1;
+  for (const [c1, c2] of combinations(bivalueCells(s), 2)) {
+    const m = s.cands[c1];
+    if (s.cands[c2] !== m || sees(c1, c2)) continue;
+    for (const link of valuesOf(m)) {
+      const other = m & ~bit(link);
+      for (let u = 0; u < g.units.length; u++) {
+        const ends = s.cellsWith(g.units[u], bit(link));
+        if (ends.length !== 2) continue;
+        const [p, q] = ends;
+        if (!((sees(p, c1) && sees(q, c2)) || (sees(p, c2) && sees(q, c1)))) continue;
+        const elim = seenByAll(s, [c1, c2], other);
+        if (elim.length) {
+          return {
+            technique: "w-wing",
+            placements: [],
+            eliminations: elim,
+            description: `W-Wing: ${shortName(c1, g.size)} and ${shortName(c2, g.size)} are both {${symbols(m)}}. In ${unitName(g, u)}, ${symbolOf(link)} must be in ${shortName(p, g.size)} or ${shortName(q, g.size)}, so one of the pair is ${symbols(other)}. Remove ${symbols(other)} from cells that see both.`,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Breadth-first search for an alternating inference chain from `start`.
+ * `next(node, step)` lists the nodes one link away; `isEnd(node, path)` returns
+ * eliminations when the chain may stop at that node. Any walk is sound, even one
+ * that repeats a node, because each link is a valid "if ... then ..." step.
+ */
+function searchChain<N>(
+  start: N,
+  key: (n: N) => string,
+  next: (n: N, depth: number) => N[],
+  isEnd: (n: N, depth: number) => Elimination[] | null,
+  maxDepth: number,
+): { path: N[]; elim: Elimination[] } | null {
+  const parent = new Map<string, N | null>([[key(start), null]]);
+  let frontier: N[] = [start];
+  for (let depth = 1; depth <= maxDepth && frontier.length; depth++) {
+    const nextFrontier: N[] = [];
+    for (const n of frontier) {
+      for (const m of next(n, depth)) {
+        const k = key(m);
+        if (parent.has(k)) continue;
+        parent.set(k, n);
+        const elim = isEnd(m, depth);
+        if (elim) {
+          const path: N[] = [m];
+          for (let p = parent.get(k) ?? null; p !== null; p = parent.get(key(p)) ?? null) path.unshift(p);
+          return { path, elim };
+        }
+        nextFrontier.push(m);
+      }
+    }
+    frontier = nextFrontier;
+  }
+  return null;
+}
+
+const MAX_CHAIN_LINKS = 12;
+
+/**
+ * X-Chain on one digit d: strong link, weak link, strong link, ... ending on a strong link.
+ * If the start cell is not d, the end cell must be d, so d leaves cells that see both ends.
+ */
+function xChain(s: LogicState): Step | null {
+  const g = s.geo;
+  for (let d = 1; d <= g.size; d++) {
+    const b = bit(d);
+    const strong = new Map<number, number[]>();
+    for (const unit of g.units) {
+      const ends = s.cellsWith(unit, b);
+      if (ends.length !== 2) continue;
+      for (const [x, y] of [ends, [ends[1], ends[0]]]) strong.set(x, [...(strong.get(x) ?? []), y]);
+    }
+    // A node is (cell, lastLinkStrong). Odd depths are strong links, even depths are weak links.
+    type Node = { cell: number; strong: boolean };
+    for (const start of strong.keys()) {
+      const found = searchChain<Node>(
+        { cell: start, strong: false },
+        (n) => `${n.cell}:${n.strong}`,
+        (n, depth) =>
+          depth % 2 === 1
+            ? (strong.get(n.cell) ?? []).map((cell) => ({ cell, strong: true }))
+            : g.peers[n.cell].filter((p) => !s.values[p] && s.cands[p] & b).map((cell) => ({ cell, strong: false })),
+        (n, depth) => {
+          if (!n.strong || depth < 3 || n.cell === start) return null;
+          const elim = seenByAll(s, [start, n.cell], b);
+          return elim.length ? elim : null;
+        },
+        MAX_CHAIN_LINKS,
+      );
+      if (found) {
+        const path = found.path.map((n) => n.cell);
+        return {
+          technique: "x-chain",
+          placements: [],
+          eliminations: found.elim,
+          description: `X-Chain on ${symbolOf(d)}: ${pathName(path, g.size)}. If ${shortName(path[0], g.size)} is not ${symbolOf(d)}, the chain forces ${symbolOf(d)} into ${shortName(path[path.length - 1], g.size)}. So remove ${symbolOf(d)} from cells that see both ends.`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * XY-Chain through two-candidate cells. Start cell is not x, so it is y; the next cell
+ * (a peer holding y) is not y, so it is its other digit; ... until a cell is forced to x.
+ * Then the start or the end is x, so x leaves cells that see both.
+ */
+function xyChain(s: LogicState): Step | null {
+  const g = s.geo;
+  const bivalue = bivalueCells(s);
+  const isBivalue = new Set(bivalue);
+  // A node is (cell, digit the cell is forced to be).
+  type Node = { cell: number; on: number };
+  for (const start of bivalue) {
+    for (const x of valuesOf(s.cands[start])) {
+      const first: Node = { cell: start, on: lowestValue(s.cands[start] & ~bit(x)) };
+      const found = searchChain<Node>(
+        first,
+        (n) => `${n.cell}:${n.on}`,
+        (n) =>
+          g.peers[n.cell]
+            .filter((p) => isBivalue.has(p) && s.cands[p] & bit(n.on))
+            .map((cell) => ({ cell, on: lowestValue(s.cands[cell] & ~bit(n.on)) })),
+        (n) => {
+          if (n.on !== x || n.cell === start) return null;
+          const elim = seenByAll(s, [start, n.cell], bit(x));
+          return elim.length ? elim : null;
+        },
+        MAX_CHAIN_LINKS,
+      );
+      if (found) {
+        const path = found.path.map((n) => n.cell);
+        const end = path[path.length - 1];
+        return {
+          technique: "xy-chain",
+          placements: [],
+          eliminations: found.elim,
+          description: `XY-Chain: ${pathName(path, g.size)}. If ${shortName(start, g.size)} is not ${symbolOf(x)}, each cell in the chain forces the next, and ${shortName(end, g.size)} becomes ${symbolOf(x)}. So remove ${symbolOf(x)} from cells that see both ends.`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 const ORDER: { tier: number; find: (s: LogicState) => Step | null }[] = [
   { tier: 1, find: hiddenSingle },
   { tier: 1, find: nakedSingle },
@@ -367,10 +616,15 @@ const ORDER: { tier: number; find: (s: LogicState) => Step | null }[] = [
   { tier: 3, find: (s) => hiddenSubset(s, 4) },
   { tier: 4, find: (s) => fish(s, 2) },
   { tier: 4, find: (s) => fish(s, 3) },
+  { tier: 5, find: xyWing },
+  { tier: 5, find: xyzWing },
+  { tier: 5, find: wWing },
+  { tier: 5, find: xChain },
+  { tier: 5, find: xyChain },
 ];
 
 /** The easiest available step, using only techniques up to maxTier. */
-export function nextStep(s: LogicState, maxTier = 4): Step | null {
+export function nextStep(s: LogicState, maxTier = MAX_LOGIC_TIER): Step | null {
   for (const t of ORDER) {
     if (t.tier > maxTier) break;
     const step = t.find(s);
@@ -382,13 +636,20 @@ export function nextStep(s: LogicState, maxTier = 4): Step | null {
 export interface Grade {
   /** True when the logical solver filled every cell. */
   solved: boolean;
-  /** Hardest tier used, or BEYOND_TIER (5) when the solver got stuck. */
+  /** Hardest tier used, or BEYOND_TIER (6) when the solver got stuck. */
   maxTier: number;
   score: number;
   counts: Partial<Record<Technique, number>>;
 }
 
-export function grade(puzzle: Grid, maxTier = 4): Grade {
+/** Steps that used fish, wings or chains (tier 4 and up). */
+export function advancedSteps(g: Grade): number {
+  let n = 0;
+  for (const [t, count] of Object.entries(g.counts) as [Technique, number][]) if (TECHNIQUES[t].tier >= 4) n += count;
+  return n;
+}
+
+export function grade(puzzle: Grid, maxTier = MAX_LOGIC_TIER): Grade {
   const s = LogicState.fromGrid(puzzle);
   const g: Grade = { solved: false, maxTier: 0, score: 0, counts: {} };
   if (!s) return { ...g, maxTier: BEYOND_TIER };
