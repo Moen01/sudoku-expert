@@ -64,7 +64,9 @@ function CellView(p: CellProps) {
         p.onSelect(p.index);
       }}
       onClick={() => p.onSelect(p.index)}
-      className={`relative flex aspect-square items-center justify-center p-0 leading-none outline-none ${right} ${bottom} ${cellBackground(p)}`}
+      // No aspect-square: the square board's grid tracks size the cell. In WebKit an aspect-ratio box cannot shrink below its
+      // content, so a cell with notes grew taller than its row and the next row painted over its bottom border.
+      className={`relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden p-0 leading-none outline-none ${right} ${bottom} ${cellBackground(p)}`}
     >
       {p.value ? (
         <span className={`cell-value ${textColor(p)}`}>{symbolOf(p.value)}</span>
